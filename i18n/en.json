@@ -1,0 +1,22 @@
+{
+  "title": "MacBook Charge Limit",
+  "loading": "Reading battery controls…",
+  "noBattery": "No laptop battery detected.",
+  "unsupported": "This battery driver does not expose a supported charging limit.",
+  "backend.apple-smc": "Apple SMC (Intel / T2)",
+  "backend.standard": "Standard Linux threshold",
+  "backend.unsupported": "Charge limiting unsupported",
+  "current": "Current limit: %1%",
+  "saved": "Saved for boot: %1%",
+  "notSaved": "No boot preference saved yet.",
+  "custom": "Custom limit: %1%",
+  "customHint": "Drag the slider to choose 50–100%, then click Apply.",
+  "apply": "Apply %1%",
+  "authorize": "Waiting for administrator authorization…",
+  "applied": "Limit set to %1% and saved for boot.",
+  "cancelled": "Authorization cancelled.",
+  "failed": "Could not apply the change: %1",
+  "readFailed": "Cannot read battery controls: %1",
+  "hint": "Changes apply immediately. A limit does not actively discharge a battery already above it.",
+  "preset": "%1%"
+}

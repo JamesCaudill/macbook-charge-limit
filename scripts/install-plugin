@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+source_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+destination="$HOME/.config/omarchy/plugins/jamescaudill.mac-battery-charge-limit"
+if [ -e "$destination" ]; then
+    printf 'Plugin folder already exists: %s\n' "$destination" >&2
+    exit 1
+fi
+omarchy plugin validate "$source_dir"
+mkdir -p "$destination"
+for file in manifest.json Panel.qml README.md LICENSE preview.png; do
+    install -m 644 "$source_dir/$file" "$destination/$file"
+done
+for directory in i18n; do
+    mkdir -p "$destination/$directory"
+    cp -R "$source_dir/$directory/." "$destination/$directory/"
+done
+omarchy-shell shell rescanPlugins
+omarchy plugin enable jamescaudill.mac-battery-charge-limit --section right --before omarchy.power
