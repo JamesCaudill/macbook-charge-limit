@@ -95,8 +95,10 @@ Support is detected from available kernel controls, not a list of model names.
 | Other Linux laptops | The same standard Linux end-threshold interface |
 | Unsupported hardware or kernels | Read-only explanation; charging controls disabled |
 
-**Physically tested:** MacBookPro16,1 with a T2 Linux kernel. This does
-not establish compatibility with every MacBook.
+**Physically tested:** MacBookPro16,1 with a T2 Linux kernel, and
+MacBookAir6,1 (Intel) using the standard `charge_control_end_threshold`
+interface alongside TLP (without TLP charge thresholds). This does not
+establish compatibility with every MacBook.
 
 **Apple Silicon / Asahi:** checked against driver source and simulated
 tests, not physical Apple Silicon hardware. Some firmware accepts only
@@ -118,8 +120,12 @@ limit with controls disabled) and changes are refused if batctl,
 auto-cpufreq, apple-battery-guard, or `battery-charge-limit.service` is
 active or enabled, or if TLP is active or enabled with
 `START_CHARGE_THRESH_*` / `STOP_CHARGE_THRESH_*` configured in
-`/etc/tlp.conf` or `/etc/tlp.d/*.conf`. Resolve the conflict first; the
-plugin never disables these services automatically.
+`/etc/tlp.conf` or `/etc/tlp.d/*.conf` (or if TLP configs are
+unreadable). If a saved boot rule from this plugin already exists when a
+conflict is detected, the panel warns you to disable
+`mac-battery-charge-limit.service` and remove
+`/etc/tmpfiles.d/mac-battery-charge-limit.conf`. Resolve the conflict
+first; the plugin never disables these services automatically.
 
 The first supported internal battery is controlled. Per-battery settings
 on multi-battery machines are not implemented.
