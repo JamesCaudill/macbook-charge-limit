@@ -160,10 +160,54 @@ test("invalid limits and arbitrary paths cannot be applied", t => {
 test("another active charge manager prevents changes", t => {
   const f = fixture(t);
   const path = apple(f);
-  const result = f.run("applyScript", ["apple-smc", path, "80"], { TEST_CONFLICT: "tlp.service" });
+  const result = f.run("applyScript", ["apple-smc", path, "80"], { TEST_CONFLICT: "auto-cpufreq.service" });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /Another charge manager/);
   assert.equal(readFileSync(path, "utf8").trim(), "100");
+});
+
+test("TLP is allowed unless effective charge thresholds are configured", t => {
+  const f = fixture(t);
+  const path = standard(f);
+  f.file("etc/tlp.d/01-macbook.conf", "WIFI_PWR_ON_BAT=off\nSTOP_CHARGE_THRESH_BAT0=80");
+  f.file("etc/tlp.conf", '#STOP_CHARGE_THRESH_BAT0=80\nSTOP_CHARGE_THRESH_BAT0=""\nCPU_BOOST_ON_BAT=0');
+  const probeOk = f.run("probeScript", [], { TEST_CONFLICT: "tlp.service" });
+  assert.equal(probeOk.status, 0, probeOk.stderr);
+  assert.match(probeOk.stdout, /conflict=\n/);
+  const ok = f.run("applyScript", ["standard", path, "80"], { TEST_CONFLICT: "tlp.service" });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(readFileSync(path, "utf8").trim(), "80");
+
+  f.file("etc/tlp.conf", "STOP_CHARGE_THRESH_BAT0+=80");
+  const probeAppend = f.run("probeScript", [], { TEST_CONFLICT: "tlp.service" });
+  assert.equal(probeAppend.status, 0, probeAppend.stderr);
+  assert.match(probeAppend.stdout, /limit=80\n/);
+  assert.match(probeAppend.stdout, /saved=80\n/);
+  assert.match(probeAppend.stdout, /persistent=1\n/);
+  assert.match(probeAppend.stdout, /conflict=tlp\.service\n/);
+  const blocked = f.run("applyScript", ["standard", path, "100"], { TEST_CONFLICT: "tlp.service" });
+  assert.notEqual(blocked.status, 0);
+  assert.match(blocked.stderr, /Another charge manager.*tlp\.service/);
+  assert.equal(readFileSync(path, "utf8").trim(), "80");
+
+  // Invalid TLP lines (indented, single-quoted, trailing text) must not clear an earlier threshold.
+  f.file("etc/tlp.d/01-macbook.conf", "STOP_CHARGE_THRESH_BAT0=80");
+  f.file("etc/tlp.conf", "  STOP_CHARGE_THRESH_BAT0=\"\"\nSTOP_CHARGE_THRESH_BAT0=''\nSTOP_CHARGE_THRESH_BAT0=\"\" extra");
+  const probeInvalidOverride = f.run("probeScript", [], { TEST_CONFLICT: "tlp.service" });
+  assert.equal(probeInvalidOverride.status, 0, probeInvalidOverride.stderr);
+  assert.match(probeInvalidOverride.stdout, /conflict=tlp\.service\n/);
+  const blockedInvalidOverride = f.run("applyScript", ["standard", path, "100"], { TEST_CONFLICT: "tlp.service" });
+  assert.notEqual(blockedInvalidOverride.status, 0);
+
+  if (process.getuid && process.getuid() !== 0) {
+    const secretCfg = f.file("etc/tlp.d/99-secret.conf", "STOP_CHARGE_THRESH_BAT0=75");
+    assert.equal(spawnSync("/bin/chmod", ["000", secretCfg]).status, 0);
+    t.after(() => spawnSync("/bin/chmod", ["644", secretCfg]));
+    const probeUnreadable = f.run("probeScript", [], { TEST_CONFLICT: "tlp.service" });
+    assert.equal(probeUnreadable.status, 0, probeUnreadable.stderr);
+    assert.match(probeUnreadable.stdout, /conflict=tlp\.service\n/);
+    assert.match(probeUnreadable.stdout, /conflict_reason=unreadable\n/);
+  }
 });
 
 test("an enabled but stopped charge manager cannot overwrite the next boot", t => {
@@ -203,8 +247,11 @@ test("slider arrows increase up/right, decrease down/left, and respect bounds", 
     [80, 0, -1, 81], [80, 0, 1, 79], [80, 1, 0, 81], [80, -1, 0, 79],
     [100, 0, -1, 100], [50, 0, 1, 50], [100, 1, 0, 100], [50, -1, 0, 50]
   ]) {
-    const root = { pendingLimit: initial };
+    const root = { pendingLimit: initial, ready: true };
     move(root, dx, dy);
     assert.equal(root.pendingLimit, expected);
   }
+  const readOnly = { pendingLimit: 80, ready: false };
+  move(readOnly, 1, 0);
+  assert.equal(readOnly.pendingLimit, 80);
 });

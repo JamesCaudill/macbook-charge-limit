@@ -113,10 +113,13 @@ requested value on your device.
 driver does not expose. This includes Apple Silicon kernels without
 threshold support.
 
-**Other charge managers:** changes are refused if TLP, batctl,
+**Other charge managers:** the panel stays read-only (showing the live
+limit with controls disabled) and changes are refused if batctl,
 auto-cpufreq, apple-battery-guard, or `battery-charge-limit.service` is
-active or enabled. Resolve the conflict first; the plugin never disables
-these services automatically.
+active or enabled, or if TLP is active or enabled with
+`START_CHARGE_THRESH_*` / `STOP_CHARGE_THRESH_*` configured in
+`/etc/tlp.conf` or `/etc/tlp.d/*.conf`. Resolve the conflict first; the
+plugin never disables these services automatically.
 
 The first supported internal battery is controlled. Per-battery settings
 on multi-battery machines are not implemented.

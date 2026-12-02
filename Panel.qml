@@ -12,14 +12,14 @@ Panel {
   ipcTarget: moduleName
   manageIpc: false
 
-  property var snapshot: ({ present: false, supported: false })
+  property var snapshot: ({ present: false, supported: false, conflict: "", conflictReason: "" })
   property string errorMessage: ""
   property string actionState: ""
   property string actionError: ""
   property int appliedLimit: 0
   property int pendingLimit: 80
   property bool loaded: false
-  readonly property bool ready: loaded && !errorMessage && snapshot.supported && !actionProc.running
+  readonly property bool ready: loaded && !errorMessage && snapshot.supported && !snapshot.conflict && !actionProc.running
   readonly property string actionMessage: actionState === "applied"
     ? strings.t("applied").arg(Commons.I18n.formatNumber(appliedLimit))
     : actionState === "failed" ? strings.t("failed").arg(actionError)
@@ -74,6 +74,66 @@ if systemctl is-enabled --quiet mac-battery-charge-limit.service &&
 else
   printf 'persistent=0\\n'
 fi
+conflict=""; conflict_reason=""
+for unit in auto-cpufreq.service batctl.service apple-battery-guard.service battery-charge-limit.service; do
+  if systemctl is-active --quiet "$unit" || systemctl is-enabled --quiet "$unit"; then
+    conflict="$unit"; break
+  fi
+done
+if [ -z "$conflict" ] && (systemctl is-active --quiet tlp.service || systemctl is-enabled --quiet tlp.service); then
+  unreadable=0
+  if [ -d /etc/tlp.d ] && { [ ! -r /etc/tlp.d ] || [ ! -x /etc/tlp.d ]; }; then
+    unreadable=1
+  fi
+  set --
+  if [ "$unreadable" -eq 0 ]; then
+    for f in /etc/tlp.d/*.conf /etc/tlp.conf; do
+      [ -e "$f" ] || continue
+      [ -f "$f" ] || continue
+      if [ ! -r "$f" ]; then unreadable=1; continue; fi
+      set -- "$@" "$f"
+    done
+  fi
+  if [ "$unreadable" -eq 1 ]; then
+    conflict="tlp.service"; conflict_reason="unreadable"
+  elif [ "$#" -gt 0 ]; then
+    rc=0
+    awk '
+      BEGIN { dq = sprintf("%c", 34) }
+      {
+        line = $0
+        if (line !~ /^(START|STOP)_CHARGE_THRESH_[A-Z0-9_]+[+]?=/) next
+        eq = index(line, "=")
+        lhs = substr(line, 1, eq - 1)
+        raw = substr(line, eq + 1)
+        append = (substr(lhs, length(lhs)) == "+")
+        key = append ? substr(lhs, 1, length(lhs) - 1) : lhs
+        if (substr(raw, 1, 1) == dq) {
+          rest = substr(raw, 2)
+          c = index(rest, dq)
+          if (c == 0) next
+          val = substr(rest, 1, c - 1)
+          tail = substr(rest, c + 1)
+          if (tail !~ /^[[:space:]]*(#.*)?$/) next
+        } else {
+          val = raw
+          sub(/[[:space:]]*#.*$/, "", val)
+          sub(/[[:space:]]+$/, "", val)
+        }
+        if (val !~ /^[0-9a-zA-Z _.:-]*$/) next
+        vals[key] = (append && vals[key] != "") ? vals[key] " " val : val
+      }
+      END {
+        for (k in vals) if (vals[k] ~ /[0-9]/) exit 0
+        exit 1
+      }
+    ' "$@" || rc=$?
+    if [ "$rc" -eq 0 ]; then conflict="tlp.service"
+    elif [ "$rc" -ne 1 ]; then conflict="tlp.service"; conflict_reason="unreadable"
+    fi
+  fi
+fi
+printf 'conflict=%s\\nconflict_reason=%s\\n' "$conflict" "$conflict_reason"
 `
 
   // pkexec authorizes this fixed operation; all incoming values are checked again as root.
@@ -82,11 +142,66 @@ set -eu
 backend="$1"; requested_path="$2"; limit="$3"
 case "$limit" in ""|*[!0-9]*) echo "Invalid charge limit" >&2; exit 1;; esac
 [ "$limit" -ge 50 ] && [ "$limit" -le 100 ] || { echo "Limit must be 50-100" >&2; exit 1; }
-for unit in tlp.service auto-cpufreq.service batctl.service apple-battery-guard.service battery-charge-limit.service; do
+for unit in auto-cpufreq.service batctl.service apple-battery-guard.service battery-charge-limit.service; do
   if systemctl is-active --quiet "$unit" || systemctl is-enabled --quiet "$unit"; then
     echo "Another charge manager is active or enabled: $unit" >&2; exit 1
   fi
 done
+if systemctl is-active --quiet tlp.service || systemctl is-enabled --quiet tlp.service; then
+  unreadable=0
+  if [ -d /etc/tlp.d ] && { [ ! -r /etc/tlp.d ] || [ ! -x /etc/tlp.d ]; }; then
+    unreadable=1
+  fi
+  set --
+  if [ "$unreadable" -eq 0 ]; then
+    for f in /etc/tlp.d/*.conf /etc/tlp.conf; do
+      [ -e "$f" ] || continue
+      [ -f "$f" ] || continue
+      if [ ! -r "$f" ]; then unreadable=1; continue; fi
+      set -- "$@" "$f"
+    done
+  fi
+  if [ "$unreadable" -eq 1 ]; then
+    echo "Cannot inspect TLP configuration to verify charge thresholds" >&2; exit 1
+  elif [ "$#" -gt 0 ]; then
+    rc=0
+    awk '
+      BEGIN { dq = sprintf("%c", 34) }
+      {
+        line = $0
+        if (line !~ /^(START|STOP)_CHARGE_THRESH_[A-Z0-9_]+[+]?=/) next
+        eq = index(line, "=")
+        lhs = substr(line, 1, eq - 1)
+        raw = substr(line, eq + 1)
+        append = (substr(lhs, length(lhs)) == "+")
+        key = append ? substr(lhs, 1, length(lhs) - 1) : lhs
+        if (substr(raw, 1, 1) == dq) {
+          rest = substr(raw, 2)
+          c = index(rest, dq)
+          if (c == 0) next
+          val = substr(rest, 1, c - 1)
+          tail = substr(rest, c + 1)
+          if (tail !~ /^[[:space:]]*(#.*)?$/) next
+        } else {
+          val = raw
+          sub(/[[:space:]]*#.*$/, "", val)
+          sub(/[[:space:]]+$/, "", val)
+        }
+        if (val !~ /^[0-9a-zA-Z _.:-]*$/) next
+        vals[key] = (append && vals[key] != "") ? vals[key] " " val : val
+      }
+      END {
+        for (k in vals) if (vals[k] ~ /[0-9]/) exit 0
+        exit 1
+      }
+    ' "$@" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      echo "Another charge manager is active or enabled: tlp.service" >&2; exit 1
+    elif [ "$rc" -ne 1 ]; then
+      echo "Cannot inspect TLP configuration to verify charge thresholds" >&2; exit 1
+    fi
+  fi
+fi
 path=""; start=""
 case "$backend" in
   standard)
@@ -205,7 +320,8 @@ printf '%s\\n' "$limit"
     return { present: present, supported: supported, backend: values.backend || "unsupported",
       path: values.path || "", limit: supported ? Number(values.limit) : null,
       saved: /^\d+$/.test(values.saved || "") ? Number(values.saved) : null,
-      persistent: values.persistent === "1" }
+      persistent: values.persistent === "1", conflict: values.conflict || "",
+      conflictReason: values.conflict_reason || "" }
   }
 
   Commons.ShellIpc {
@@ -314,6 +430,7 @@ printf '%s\\n' "$limit"
       onCloseRequested: root.close()
       onTabRequested: function(direction) { root.switchPanel(direction) }
       onMoveRequested: function(dx, dy) {
+        if (!root.ready) return
         root.pendingLimit = Math.max(50, Math.min(100, root.pendingLimit + (dx !== 0 ? dx : -dy)))
       }
       onActivateRequested: root.applyLimit(root.pendingLimit)
@@ -345,9 +462,16 @@ printf '%s\\n' "$limit"
             : !root.snapshot.supported ? strings.t("unsupported")
             : strings.t("backend." + root.snapshot.backend) + "\n"
               + strings.t("current").arg(Commons.I18n.formatNumber(root.snapshot.limit)) + "\n"
-              + (root.snapshot.persistent && root.snapshot.saved !== null
-                ? strings.t("saved").arg(Commons.I18n.formatNumber(root.snapshot.saved))
-                : strings.t("notSaved"))
+              + (root.snapshot.conflict
+                ? (root.snapshot.conflictReason === "unreadable"
+                    ? strings.t("managedByUnreadable").arg(root.snapshot.conflict)
+                    : strings.t("managedBy").arg(root.snapshot.conflict))
+                  + (root.snapshot.saved !== null
+                    ? "\n" + strings.t("savedConflict").arg(Commons.I18n.formatNumber(root.snapshot.saved))
+                    : "")
+                : root.snapshot.persistent && root.snapshot.saved !== null
+                  ? strings.t("saved").arg(Commons.I18n.formatNumber(root.snapshot.saved))
+                  : strings.t("notSaved"))
           color: root.foreground
           font.family: root.fontFamily
           font.pixelSize: Commons.Style.font.body
